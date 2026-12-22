@@ -34,7 +34,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 
 import tw.edu.pu.csim.S1141258.s1141258.ui.theme.S41141258Theme
@@ -54,6 +61,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
 
 @Composable
 fun ExamScreen(modifier: Modifier = Modifier) {
@@ -75,6 +83,8 @@ data class AnimalItem(
     val label: String,
     val englishName: String
 )
+
+
 @Composable
 fun ExamLayoutScreen(modifier: Modifier = Modifier) {
     val animals = listOf(
@@ -83,6 +93,11 @@ fun ExamLayoutScreen(modifier: Modifier = Modifier) {
         AnimalItem(R.drawable.dove, "平安鴿", "dove")
     )
     var promptText by remember { mutableStateOf("上下捲動，點選動物") }
+    var statusText by remember { mutableStateOf("請在畫布塗鴉，再按「辨識」") }
+
+    val strokes = remember { mutableStateListOf<Path>() }
+    var activePath by remember { mutableStateOf<Path?>(null) }
+    var drawTick by remember { mutableStateOf(0) }
     Row(
         modifier = modifier
             .fillMaxSize()
@@ -137,13 +152,24 @@ fun ExamLayoutScreen(modifier: Modifier = Modifier) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Button(
-                    onClick = {},
+                    onClick = {
+                        statusText = if (strokes.isEmpty() && activePath == null) {
+                            "畫布是空的，請先塗鴉再按「辨識」"
+                        } else {
+                            "已送出辨識（共 ${strokes.size} 筆畫）"
+                        }
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5E548E))
                 ) {
                     Text("辨識")
                 }
                 Button(
-                    onClick = {},
+                    onClick = {
+                        strokes.clear()
+                        activePath = null
+                        drawTick++
+                        statusText = "請在畫布塗鴉，再按「辨識」"
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5E548E))
                 ) {
                     Text("清除")
@@ -157,7 +183,63 @@ fun ExamLayoutScreen(modifier: Modifier = Modifier) {
                     .weight(1f)
                     .background(Color.White)
                     .border(2.dp, Color(0xFF0000FF))
-            )
+            ){
+                val strokeStyle = remember {
+                    Stroke(
+                        width = 8f,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                }
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { offset ->
+                                    val path = Path().apply {
+                                        moveTo(offset.x, offset.y)
+                                    }
+                                    activePath = path
+                                    drawTick++
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    activePath?.lineTo(change.position.x, change.position.y)
+                                    drawTick++
+                                },
+                                onDragEnd = {
+                                    activePath?.let { strokes.add(it) }
+                                    activePath = null
+                                    drawTick++
+                                },
+                                onDragCancel = {
+                                    activePath = null
+                                    drawTick++
+                                }
+                            )
+                        }
+                ) {
+                    // 讀取 drawTick 確保 Path 內部更新時會觸發重繪
+                    @Suppress("UNUSED_EXPRESSION")
+                    drawTick
+
+                    strokes.forEach { path ->
+                        drawPath(
+                            path = path,
+                            color = Color.Black,
+                            style = strokeStyle
+                        )
+                    }
+                    activePath?.let { path ->
+                        drawPath(
+                            path = path,
+                            color = Color.Black,
+                            style = strokeStyle
+                        )
+                    }
+                }
+            }
         }
     }
 }
