@@ -43,7 +43,16 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
+import com.google.mlkit.vision.digitalink.DigitalInkRecognition
+import com.google.mlkit.vision.digitalink.DigitalInkRecognitionModel
+import com.google.mlkit.vision.digitalink.DigitalInkRecognitionModelIdentifier
+import com.google.mlkit.vision.digitalink.DigitalInkRecognizer
+import com.google.mlkit.vision.digitalink.DigitalInkRecognizerOptions
+import com.google.mlkit.vision.digitalink.Ink
 import tw.edu.pu.csim.S1141258.s1141258.ui.theme.S41141258Theme
 
 class MainActivity : ComponentActivity() {
@@ -98,6 +107,31 @@ fun ExamLayoutScreen(modifier: Modifier = Modifier) {
     val strokes = remember { mutableStateListOf<Path>() }
     var activePath by remember { mutableStateOf<Path?>(null) }
     var drawTick by remember { mutableStateOf(0) }
+    var selectedAnimal by remember { mutableStateOf<AnimalItem?>(null) }
+    var inkBuilder by remember { mutableStateOf(Ink.builder()) }
+    var strokeBuilder by remember { mutableStateOf<Ink.Stroke.Builder?>(null) }
+    var isModelReady by remember { mutableStateOf(false) }
+
+    val recognizer = remember {
+        val modelIdentifier = DigitalInkRecognitionModelIdentifier.fromLanguageTag("zxx-Zsym-x-autodraw")
+        val model = DigitalInkRecognitionModel.builder(modelIdentifier!!).build()
+        DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(model).build())
+    }
+
+    LaunchedEffect(Unit) {
+        val modelIdentifier = DigitalInkRecognitionModelIdentifier.fromLanguageTag("zxx-Zsym-x-autodraw")
+        if (modelIdentifier != null) {
+            val model = DigitalInkRecognitionModel.builder(modelIdentifier).build()
+            val remoteModelManager = RemoteModelManager.getInstance()
+            remoteModelManager.download(model, DownloadConditions.Builder().build())
+                .addOnSuccessListener { isModelReady = true }
+                .addOnFailureListener { statusText = "模型下載失敗" }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { recognizer.close() }
+    }
     Row(
         modifier = modifier
             .fillMaxSize()
@@ -113,7 +147,7 @@ fun ExamLayoutScreen(modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(text = "動物塗鴉(余宇翔)")
-            Text(text = "上下捲動，點選動物")
+            Text(text = promptText)
 
             Column(
                 modifier = Modifier
@@ -153,10 +187,25 @@ fun ExamLayoutScreen(modifier: Modifier = Modifier) {
             ) {
                 Button(
                     onClick = {
-                        statusText = if (strokes.isEmpty() && activePath == null) {
-                            "畫布是空的，請先塗鴉再按「辨識」"
+                        if (strokes.isEmpty() && activePath == null) {
+                            statusText = "請先塗鴉"
+                        } else if (!isModelReady) {
+                            statusText = "模型載入中，請稍候"
                         } else {
-                            "已送出辨識（共 ${strokes.size} 筆畫）"
+                            val ink = inkBuilder.build()
+                            recognizer.recognize(ink)
+                                .addOnSuccessListener { result ->
+                                    val recognized = result.candidates.firstOrNull()?.text ?: "未知"
+                                    val target = selectedAnimal?.englishName
+                                    statusText = if (target != null && result.candidates.any { it.text.equals(target, ignoreCase = true) }) {
+                                        "辨識結果: $target，答對了！"
+                                    } else {
+                                        "辨識結果: $recognized，與題目不符！"
+                                    }
+                                }
+                                .addOnFailureListener {
+                                    statusText = "辨識失敗"
+                                }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5E548E))
@@ -167,6 +216,8 @@ fun ExamLayoutScreen(modifier: Modifier = Modifier) {
                     onClick = {
                         strokes.clear()
                         activePath = null
+                        inkBuilder = Ink.builder()
+                        strokeBuilder = null
                         drawTick++
                         statusText = "請在畫布塗鴉，再按「辨識」"
                     },
@@ -174,7 +225,7 @@ fun ExamLayoutScreen(modifier: Modifier = Modifier) {
                 ) {
                     Text("清除")
                 }
-                Text(text = "請在畫布塗鴉，再按「辨識」")
+                Text(text = statusText)
             }
 
             Box(
@@ -201,20 +252,29 @@ fun ExamLayoutScreen(modifier: Modifier = Modifier) {
                                         moveTo(offset.x, offset.y)
                                     }
                                     activePath = path
+                                    strokeBuilder = Ink.Stroke.builder().apply {
+                                        addPoint(Ink.Point.create(offset.x, offset.y, System.currentTimeMillis()))
+                                    }
                                     drawTick++
                                 },
                                 onDrag = { change, _ ->
                                     change.consume()
                                     activePath?.lineTo(change.position.x, change.position.y)
+                                    strokeBuilder?.addPoint(
+                                        Ink.Point.create(change.position.x, change.position.y, System.currentTimeMillis())
+                                    )
                                     drawTick++
                                 },
                                 onDragEnd = {
                                     activePath?.let { strokes.add(it) }
                                     activePath = null
+                                    strokeBuilder?.let { inkBuilder.addStroke(it.build()) }
+                                    strokeBuilder = null
                                     drawTick++
                                 },
                                 onDragCancel = {
                                     activePath = null
+                                    strokeBuilder = null
                                     drawTick++
                                 }
                             )
